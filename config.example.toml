@@ -1,10 +1,10 @@
 # Copy to config.toml and edit.
 # The API key and base URL come from environment variables:
-#   VELONA_API_KEY  (required)
-#   VELONA_BASE_URL (required)  e.g. https://velona.in/v1
+#   COUNCIL_API_KEY  (required)
+#   VELONA_BASE_URL  (required)  e.g. https://velona.in/v1
 member_model = "deepseek/deepseek-v4-flash"
 scribe_model = "deepseek/deepseek-v4-flash"
-max_reply_tokens = 400
+max_reply_tokens = 500
 session_token_limit = 12000
 
 # Optional, for the cost display (rupees per 1M tokens)
@@ -13,8 +13,8 @@ price_output_per_m = 0
 
 [colors]
 user = "white"
-architect = "cyan"
-dreamer = "magenta"
-critic = "red"
-pragmatist = "green"
-mentor = "yellow"
+architect = "#5B9BD5"      # muted blue — calm, logical
+dreamer = "#C77BB5"        # muted rose — imaginative, warm
+critic = "#D9786B"         # muted coral — sharp but not harsh
+pragmatist = "#6BAA6B"     # muted green — grounded
+mentor = "#D4A84B"         # muted amber — warm, reflective

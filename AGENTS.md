@@ -17,7 +17,7 @@ his life, ideas, projects and code (members discuss code, they do not write it).
 - Python 3.11+
 - Textual for the TUI
 - `openai` Python SDK pointed at velona (OpenAI-compatible) via `base_url`
-- Config in `config.toml` (copy from `config.example.toml`); API key from env var `VELONA_API_KEY`. Never hardcode or commit the key.
+- Config in `config.toml` (copy from `config.example.toml`); API key from env var `COUNCIL_API_KEY`. Never hardcode or commit the key.
 - Storage is plain files (md + jsonl). No database.
 
 ## Folder layout
@@ -106,7 +106,7 @@ Later, not now: guest members via `/invite` (Reader, Future You, Rival, Scholar,
 | `src/__init__.py` | Makes `src/` a Python package | — | — |
 | `src/config.py` | Loads `config.toml` via `tomllib` | `load_config()` | `config.toml` |
 | `src/llm.py` | Reads env vars, creates OpenAI-compatible Velona client | `get_client()`, `call_llm()` | Velona API via `openai` SDK |
-| `src/chat.py` | Textual TUI — talk to the Architect | `CouncilChat` class: `compose()`, `on_mount()`, `on_input_submitted()`, `write_chat()`, `log_input` | `src/config.py`, `src/llm.py`, `council_rules.md`, `personas/architect.md`, `about_me.md` |
+| `src/chat.py` | Textual TUI — all five members with round loop | `CouncilChat` class: `compose()`, `on_mount()`, `on_input_submitted()`, `write_chat()`, `_member_color()`, `parse_mentions()`, `build_system_message()`, `build_user_message()`, `_get_rotated_members()`, `call_member()` | `src/config.py`, `src/llm.py`, `council_rules.md`, `personas/*.md` (all 5), `about_me.md` |
 | `config.toml` | App configuration (model, limits, colors) | — | `src/config.py` |
 | `config.example.toml` | Reference copy of config.toml | — | — |
 | `council_rules.md` | Shared rules prompt for all members | — | System prompt |

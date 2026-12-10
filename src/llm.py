@@ -7,15 +7,15 @@ from openai import OpenAI
 def get_client() -> OpenAI:
     """Create and return an OpenAI client configured for Velona.
 
-    Reads VELONA_API_KEY and VELONA_BASE_URL from the environment.
+    Reads COUNCIL_API_KEY and VELONA_BASE_URL from the environment.
     Raises ValueError with a clear message if either is missing.
     """
-    api_key = os.environ.get("VELONA_API_KEY")
+    api_key = os.environ.get("COUNCIL_API_KEY")
     base_url = os.environ.get("VELONA_BASE_URL")
 
     missing = []
     if not api_key:
-        missing.append("VELONA_API_KEY")
+        missing.append("COUNCIL_API_KEY")
     if not base_url:
         missing.append("VELONA_BASE_URL")
 
@@ -23,7 +23,7 @@ def get_client() -> OpenAI:
         raise ValueError(
             f"Missing required environment variable(s): {', '.join(missing)}\n"
             f"Add them to your shell profile or run:\n"
-            f"  export VELONA_API_KEY=sk-...\n"
+            f"  export COUNCIL_API_KEY=sk-...\n"
             f"  export VELONA_BASE_URL=https://velona.in/v1"
         )
 
