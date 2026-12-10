@@ -6,3 +6,7 @@ __pycache__/
 *.pyc
 discussions/
 map.md
+
+# Private chat data now lives outside the repo (../council_data).
+# Ignored here too, in case data_dir is ever pointed inside by mistake.
+council_data/

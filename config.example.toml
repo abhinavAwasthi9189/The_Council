@@ -5,7 +5,12 @@
 member_model = "deepseek/deepseek-v4-flash"
 scribe_model = "deepseek/deepseek-v4-flash"
 max_reply_tokens = 500
+scribe_max_tokens = 1500
 session_token_limit = 12000
+
+# Where private chat data lives. Must be OUTSIDE the council repo.
+# Relative paths are resolved from the repo root (council/).
+data_dir = "../council_data"
 
 # Optional, for the cost display (rupees per 1M tokens)
 price_input_per_m = 0

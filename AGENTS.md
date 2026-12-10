@@ -104,14 +104,16 @@ Later, not now: guest members via `/invite` (Reader, Future You, Rival, Scholar,
 | File | Purpose | Key functions | Talks to |
 |---|---|---|---|
 | `src/__init__.py` | Makes `src/` a Python package | — | — |
-| `src/config.py` | Loads `config.toml` via `tomllib` | `load_config()` | `config.toml` |
+| `src/config.py` | Loads `config.toml` via `tomllib` | `load_config()` (default path = repo root) | `config.toml` |
 | `src/llm.py` | Reads env vars, creates OpenAI-compatible Velona client | `get_client()`, `call_llm()` | Velona API via `openai` SDK |
-| `src/chat.py` | Textual TUI — all five members with round loop | `CouncilChat` class: `compose()`, `on_mount()`, `on_input_submitted()`, `write_chat()`, `_member_color()`, `parse_mentions()`, `build_system_message()`, `build_user_message()`, `_get_rotated_members()`, `call_member()` | `src/config.py`, `src/llm.py`, `council_rules.md`, `personas/*.md` (all 5), `about_me.md` |
-| `config.toml` | App configuration (model, limits, colors) | — | `src/config.py` |
-| `config.example.toml` | Reference copy of config.toml | — | — |
+| `src/store.py` | All disk I/O for private data (outside the repo): discussions, log, map, history, token estimate | `resolve_data_dir()`, `new_discussion()`, `read_map()`, `write_map_entry()`, `read_map_text()`, `load_discussion()`, `save_discussion()`, `append_log()`, `estimate_tokens()`, `discussion_dir()` | `config.toml` (data_dir), `<data_dir>/map.md`, `<data_dir>/discussions/*` |
+| `src/chat.py` | Textual TUI — members, discussions, sessions, scribe, commands | `CouncilChat`: `on_mount()`, `on_input_submitted()`, `handle_command()`, `run_scribe()`, `_show_picker()`, `_on_discussion_picked()`, `_new_discussion()`, `_activate_discussion()`, `_start_session()`, `_recount_tokens()`, `_set_input_enabled()`, `_update_side_panel()`, `write_chat()`, `build_system_message()`, `build_user_message()`, `parse_mentions()`, `_get_rotated_members()`, `call_member()`, `action_quit()`; `DiscussionPicker` modal | `src/config.py`, `src/llm.py`, `src/store.py`, `council_rules.md`, `scribe.md`, `personas/*.md` (all 5), `about_me.md` |
+| `config.toml` | App configuration (model, limits, colors, data_dir) — private, gitignored | — | `src/config.py` |
+| `config.example.toml` | Template for config.toml (committed) | — | — |
 | `council_rules.md` | Shared rules prompt for all members | — | System prompt |
 | `personas/*.md` | Per-member personality prompts | — | System prompt |
-| `about_me.md` | User-written facts every member reads | — | System prompt |
-| `scribe.md` | Scribe prompt (not yet used) | — | — |
+| `about_me.md` | User-written facts every member reads — private, gitignored | — | System prompt |
+| `about_me.example.md` | Template for about_me.md (committed) | — | — |
+| `scribe.md` | Scribe prompt (used when a session is compressed) | — | `src/chat.py` → Velona API |
 | `running.md` | How to run and test | — | — |
 | `.gitignore` | Files excluded from git | — | — |

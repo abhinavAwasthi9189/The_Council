@@ -14,32 +14,74 @@ export VELONA_BASE_URL=https://velona.in/v1
 # 2. Install dependencies
 pip install textual openai
 
-# 3. Copy and configure
+# 3. Copy and configure (these two files stay private — they are gitignored)
 cp config.example.toml config.toml
-# (already done if you have config.toml)
+cp about_me.example.md about_me.md
+# (already done if you have config.toml / about_me.md)
 ```
 
-## Run (Phase 2 — all five members)
+## Run (Phase 3 — discussions, sessions, scribe)
 
 ```bash
 python -m src.chat
 ```
 
+You can launch it from any directory: prompt files (`council_rules.md`, `personas/`,
+`scribe.md`) and `config.toml` are always read from the repo root.
+
+## Where your private data lives
+
+`config.toml` sets `data_dir`. The default is `../council_data` — a **sibling of the
+council repo**, so git can never see or push your chats:
+
+```
+gitdemo/
+├── council/            ← the code (git repo)
+└── council_data/       ← your private data (NOT in git)
+    ├── map.md
+    └── discussions/<id>/
+        ├── discussion.md
+        ├── log.jsonl
+        └── history/<timestamp>.md
+```
+
+The app refuses to start if `data_dir` points inside the repo. Relative paths in
+`data_dir` are resolved against the repo root.
+
 ## Usage
 
-- Type a message and press Enter. All five council members respond in rotating order.
-- **@mention specific members**: type `@critic` or `@mentor @dreamer` to address only those
-  members. They must reply (no PASS).
-- Members who reply with exactly `PASS` are not shown as messages; one dim line shows who passed
-  that round.
-- Ctrl+C to quit.
+- **Chat**: type a message and press Enter. All five members respond in rotating order.
+- **@mention**: type `@critic` or `@mentor @dreamer` to address only those members
+  (they must reply — no PASS).
+- **PASS**: a member who replies exactly `PASS` is not shown; one dim line lists who passed.
+- `Ctrl+Q` or `Ctrl+C` to quit — the scribe saves first if a discussion is open.
 
-## Current scope (Phase 2)
+### Commands
+| Command | What it does |
+|---|---|
+| `/new <title>` | Start a new discussion (creates its folder + `discussion.md`) |
+| `/open` | Pick a past discussion from a list (arrow keys, Enter, Esc to cancel) |
+| `/end` | Run the scribe now and start a fresh session |
+| `/tokens` | Show this session's token estimate and the limit |
+| `/help` | List the commands |
 
-- All five members: Architect, Dreamer, Critic, Pragmatist, Mentor.
-- Round loop with rotating start order so everyone sometimes reacts to others.
-- PASS handling — members may silently skip a round.
-- @mentions — address specific members, they cannot PASS.
-- Per-member colors from `config.toml`.
-- No discussion management yet (no `/new`, `/open`, polls, scribe, etc.).
-- Conversation is in-memory only (no `log.jsonl` or `discussion.md` yet).
+## Sessions and the scribe
+
+- One **discussion** = one topic, one folder, many **sessions**.
+- A session is one context window. The side panel shows the session's token estimate
+  (`~N tokens`, roughly characters ÷ 4) and the limit from `config.toml`.
+- When the session passes `session_token_limit` the scribe compresses it:
+  - the old `discussion.md` is copied to `history/<timestamp>.md`,
+  - a new `discussion.md` is written, and `map.md` gets a fresh one-line description,
+  - the chat shows a `─── new session ───` divider; old messages stay visible but are
+    no longer sent to the AI.
+- Chatting with no discussion open works, but nothing is saved (you get a warning).
+
+## Current scope (Phase 3)
+
+Done: config loading, Velona client, all five members, rotation, PASS, @mentions,
+colors, `/new`, `/open`, `log.jsonl`, token counter, scribe + session switch, `map.md`,
+history backups, save-on-quit.
+
+Not yet: past-discussion requests (phase 4), blind polls (phase 5), cost display and
+extra error polish (phase 6).
