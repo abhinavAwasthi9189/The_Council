@@ -4,6 +4,15 @@ import os
 from openai import OpenAI
 
 
+class ReplyTruncatedError(RuntimeError):
+    """The model ran out of tokens before writing any visible reply.
+
+    Reasoning models spend tokens thinking before they write. If the budget runs
+    out during that thinking, the API returns no text at all
+    (content=None, finish_reason='length').
+    """
+
+
 def get_client() -> OpenAI:
     """Create and return an OpenAI client configured for Velona.
 
@@ -52,8 +61,13 @@ def call_llm(
     content = reply.content
 
     if content is None:
-        # Some APIs set content to None when refusing or finishing for other reasons
         finish = response.choices[0].finish_reason
+        if finish == "length":
+            # The model used up the whole token budget before writing anything.
+            raise ReplyTruncatedError(
+                "The model hit max_reply_tokens before writing a reply."
+            )
+        # Some APIs set content to None when refusing or finishing for other reasons
         raise ValueError(
             f"API returned content=None (finish_reason={finish!r}). "
             f"Check the model name in config.toml."

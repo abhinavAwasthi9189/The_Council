@@ -21,22 +21,33 @@ his life, ideas, projects and code (members discuss code, they do not write it).
 - Storage is plain files (md + jsonl). No database.
 
 ## Folder layout
+
+Code lives in the repo. All private data lives OUTSIDE the repo, in `data_dir` from
+`config.toml` (default `../council_data`), so chats can never be committed or pushed.
+
 ```
-council/
+council/                     # the git repo — code only, safe to push
 ├── AGENTS.md
+├── README.md
 ├── running.md
-├── config.toml
-├── about_me.md              # user-written facts every member reads
+├── config.example.toml      # template (committed)
+├── config.toml              # private — copy of the template (gitignored)
+├── about_me.example.md      # template (committed)
+├── about_me.md              # private, user-written facts (gitignored)
 ├── council_rules.md         # shared rules for all members
 ├── scribe.md                # scribe prompt
 ├── personas/                # architect, dreamer, critic, pragmatist, mentor
-├── map.md                   # one line per discussion (created by app)
-├── discussions/<id>/
-│   ├── discussion.md        # scribe's compact memory of this discussion
-│   ├── log.jsonl            # every message ever (for the user's eyes; never sent to AI)
-│   └── history/             # previous versions of discussion.md
 └── src/                     # code (agents decide files; keep Code Map updated)
+
+../council_data/             # private data (outside the repo; gitignored path)
+├── map.md                   # one line per discussion (created by app)
+└── discussions/<id>/
+    ├── discussion.md        # scribe's compact memory of this discussion
+    ├── log.jsonl            # every message ever (for the user's eyes; never sent to AI)
+    └── history/             # previous versions of discussion.md
 ```
+
+`src/store.py` refuses to start if `data_dir` resolves inside the repo.
 
 ## Core concepts
 - **Discussion**: one topic. One folder, one `discussion.md`, many sessions.
@@ -105,9 +116,9 @@ Later, not now: guest members via `/invite` (Reader, Future You, Rival, Scholar,
 |---|---|---|---|
 | `src/__init__.py` | Makes `src/` a Python package | — | — |
 | `src/config.py` | Loads `config.toml` via `tomllib` | `load_config()` (default path = repo root) | `config.toml` |
-| `src/llm.py` | Reads env vars, creates OpenAI-compatible Velona client | `get_client()`, `call_llm()` | Velona API via `openai` SDK |
+| `src/llm.py` | Reads env vars, creates OpenAI-compatible Velona client; flags replies cut off by the token limit | `get_client()`, `call_llm()`, `ReplyTruncatedError` | Velona API via `openai` SDK |
 | `src/store.py` | All disk I/O for private data (outside the repo): discussions, log, map, history, token estimate | `resolve_data_dir()`, `new_discussion()`, `read_map()`, `write_map_entry()`, `read_map_text()`, `load_discussion()`, `save_discussion()`, `append_log()`, `estimate_tokens()`, `discussion_dir()` | `config.toml` (data_dir), `<data_dir>/map.md`, `<data_dir>/discussions/*` |
-| `src/chat.py` | Textual TUI — members, discussions, sessions, scribe, commands | `CouncilChat`: `on_mount()`, `on_input_submitted()`, `handle_command()`, `run_scribe()`, `_show_picker()`, `_on_discussion_picked()`, `_new_discussion()`, `_activate_discussion()`, `_start_session()`, `_recount_tokens()`, `_set_input_enabled()`, `_update_side_panel()`, `write_chat()`, `build_system_message()`, `build_user_message()`, `parse_mentions()`, `_get_rotated_members()`, `call_member()`, `action_quit()`; `DiscussionPicker` modal | `src/config.py`, `src/llm.py`, `src/store.py`, `council_rules.md`, `scribe.md`, `personas/*.md` (all 5), `about_me.md` |
+| `src/chat.py` | Textual TUI — members, discussions, sessions, scribe, commands | `CouncilChat`: `on_mount()`, `on_input_submitted()`, `handle_command()`, `run_scribe()`, `_show_picker()`, `_on_discussion_picked()`, `_new_discussion()`, `_activate_discussion()`, `_start_session()`, `_recount_tokens()`, `_set_input_enabled()`, `_update_side_panel()`, `_toggle_side_panel()`, `write_chat()`, `build_system_message()`, `build_user_message()`, `parse_mentions()`, `_get_rotated_members()`, `call_member()`, `action_quit()`; `DiscussionPicker` modal | `src/config.py`, `src/llm.py`, `src/store.py`, `council_rules.md`, `scribe.md`, `personas/*.md` (all 5), `about_me.md` |
 | `config.toml` | App configuration (model, limits, colors, data_dir) — private, gitignored | — | `src/config.py` |
 | `config.example.toml` | Template for config.toml (committed) | — | — |
 | `council_rules.md` | Shared rules prompt for all members | — | System prompt |

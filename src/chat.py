@@ -27,7 +27,7 @@ from textual.widgets import Header, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
 from src.config import load_config
-from src.llm import get_client, call_llm
+from src.llm import get_client, call_llm, ReplyTruncatedError
 from src import store
 
 CSS = """
@@ -70,6 +70,7 @@ HELP_TEXT = (
     "  /open          open a past discussion\n"
     "  /end           save with the scribe and start a new session\n"
     "  /tokens        show this session's token estimate\n"
+    "  /sidebar       show or hide the side panel\n"
     "  /help          show this help\n"
     "  @name          address specific members (e.g. @critic @mentor)"
 )
@@ -144,6 +145,7 @@ class CouncilChat(App):
 
         self.round_start = 0
         self._warned_no_discussion = False
+        self.side_panel_visible = False
 
         try:
             self.config = load_config()
@@ -198,6 +200,7 @@ class CouncilChat(App):
                 style="grey",
             )
             self._update_side_panel()
+            self.side_panel.display = self.side_panel_visible
             self.log_input.focus()
 
         except Exception as exc:
@@ -266,6 +269,15 @@ class CouncilChat(App):
             f"  limit {self.session_limit}",
         ]
         self.side_panel.update("\n".join(lines))
+
+    def _toggle_side_panel(self) -> None:
+        """Show or hide the right-hand panel (members, discussion, tokens)."""
+        self.side_panel_visible = not self.side_panel_visible
+        self.side_panel.display = self.side_panel_visible
+        self.write_chat(
+            f"Side panel {'shown' if self.side_panel_visible else 'hidden'}.",
+            style="grey",
+        )
 
     # ------------------------------------------------------------------
     # @mention parsing
@@ -379,14 +391,31 @@ class CouncilChat(App):
             {"role": "user", "content": user},
         ]
 
-        try:
-            reply = await asyncio.get_running_loop().run_in_executor(
+        def ask(msgs: list[dict]) -> str:
+            return asyncio.get_running_loop().run_in_executor(
                 None,
                 partial(call_llm, max_tokens=self.max_tokens),
                 self.client,
                 self.model,
-                messages,
+                msgs,
             )
+
+        try:
+            reply = await ask(messages)
+        except ReplyTruncatedError:
+            # The reply was cut off before any text. Ask once more, briefly.
+            brief = user + "\n\n(Reply in 2 short sentences. Be brief.)"
+            try:
+                reply = await ask([
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": brief},
+                ])
+            except Exception:
+                self.write_chat(
+                    f"({member['name']}'s reply ran too long and was skipped.)",
+                    style="dim",
+                )
+                return None
         except Exception as exc:
             self.write_chat(f"[Error calling {member['name']}]: {exc}", style="red")
             return None
@@ -488,6 +517,8 @@ class CouncilChat(App):
                 f"(memory + messages), limit {self.session_limit}.",
                 style="grey",
             )
+        elif command == "/sidebar":
+            self._toggle_side_panel()
         else:
             self.write_chat(f"Unknown command: {command}  (try /help)", style="yellow")
         self.write_spacer()

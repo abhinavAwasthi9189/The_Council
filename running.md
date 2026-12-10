@@ -54,6 +54,8 @@ The app refuses to start if `data_dir` points inside the repo. Relative paths in
 - **@mention**: type `@critic` or `@mentor @dreamer` to address only those members
   (they must reply — no PASS).
 - **PASS**: a member who replies exactly `PASS` is not shown; one dim line lists who passed.
+- **Side panel**: hidden by default so the chat reads like plain text. Use `/sidebar` to
+  bring in (or hide) the panel showing members, the current discussion and the token count.
 - `Ctrl+Q` or `Ctrl+C` to quit — the scribe saves first if a discussion is open.
 
 ### Commands
@@ -63,13 +65,14 @@ The app refuses to start if `data_dir` points inside the repo. Relative paths in
 | `/open` | Pick a past discussion from a list (arrow keys, Enter, Esc to cancel) |
 | `/end` | Run the scribe now and start a fresh session |
 | `/tokens` | Show this session's token estimate and the limit |
+| `/sidebar` | Show or hide the side panel (members, discussion, tokens) |
 | `/help` | List the commands |
 
 ## Sessions and the scribe
 
 - One **discussion** = one topic, one folder, many **sessions**.
-- A session is one context window. The side panel shows the session's token estimate
-  (`~N tokens`, roughly characters ÷ 4) and the limit from `config.toml`.
+- A session is one context window. The side panel (`/sidebar`) shows the session's token
+  estimate (`~N tokens`, roughly characters ÷ 4) and the limit from `config.toml`.
 - When the session passes `session_token_limit` the scribe compresses it:
   - the old `discussion.md` is copied to `history/<timestamp>.md`,
   - a new `discussion.md` is written, and `map.md` gets a fresh one-line description,
@@ -77,11 +80,25 @@ The app refuses to start if `data_dir` points inside the repo. Relative paths in
     no longer sent to the AI.
 - Chatting with no discussion open works, but nothing is saved (you get a warning).
 
+## Reply length (avoiding cut-off replies)
+
+`max_reply_tokens` in `config.toml` (default 650) caps how long a member's reply may be.
+The model is a **reasoning** model: it spends tokens thinking before it writes, and those
+count against the cap. If the cap runs out during thinking, the API returns no text at all.
+
+The app handles that quietly instead of showing a red error:
+- it asks the member **once more, briefly** ("reply in 2 short sentences"), and
+- if that also runs out, it shows a dim line like
+  `(Mentor's reply ran too long and was skipped.)` and moves on — the round keeps going.
+
+If you see this often, raise `max_reply_tokens` (e.g. to 800). Real API failures still show
+a red `[Error calling ...]` line so you can spot genuine problems.
+
 ## Current scope (Phase 3)
 
 Done: config loading, Velona client, all five members, rotation, PASS, @mentions,
 colors, `/new`, `/open`, `log.jsonl`, token counter, scribe + session switch, `map.md`,
-history backups, save-on-quit.
+history backups, save-on-quit, toggleable side panel (`/sidebar`).
 
 Not yet: past-discussion requests (phase 4), blind polls (phase 5), cost display and
 extra error polish (phase 6).
