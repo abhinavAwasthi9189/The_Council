@@ -1,0 +1,106 @@
+# Council: a personal AI council (TUI)
+
+## What this is
+A terminal app where the user talks with a council of 5 AI members who have distinct personalities.
+They react to him and to each other, run blind polls, and a scribe keeps a compact .md memory per
+discussion so every session stays small and cheap. The user is the center: discussions are about
+his life, ideas, projects and code (members discuss code, they do not write it).
+
+## Working with the user
+- The user wants to understand every piece. After each change, explain what you did and why in plain words.
+- Explain any permission request in 1-2 sentences.
+- Never commit. After each good-enough change, ask the user to commit.
+- Create and maintain `running.md` (how to run and test the app).
+- Build one phase at a time (see "Build phases"). Stop after each phase so the user can test.
+
+## Stack
+- Python 3.11+
+- Textual for the TUI
+- `openai` Python SDK pointed at velona (OpenAI-compatible) via `base_url`
+- Config in `config.toml` (copy from `config.example.toml`); API key from env var `VELONA_API_KEY`. Never hardcode or commit the key.
+- Storage is plain files (md + jsonl). No database.
+
+## Folder layout
+```
+council/
+├── AGENTS.md
+├── running.md
+├── config.example.toml
+├── about_me.md              # user-written facts every member reads
+├── council_rules.md         # shared rules for all members
+├── scribe.md                # scribe prompt
+├── personas/                # architect, dreamer, critic, pragmatist, mentor
+├── map.md                   # one line per discussion (created by app)
+├── discussions/<id>/
+│   ├── discussion.md        # scribe's compact memory of this discussion
+│   ├── log.jsonl            # every message ever (for the user's eyes; never sent to AI)
+│   └── history/             # previous versions of discussion.md
+└── src/                     # code (agents decide files; keep Code Map updated)
+```
+
+## Core concepts
+- **Discussion**: one topic. One folder, one `discussion.md`, many sessions.
+- **Session**: one context window inside a discussion. When the session's token count passes
+  `session_token_limit`, the scribe updates `discussion.md` and a new session starts from it.
+  Old messages stay visible in the UI (dimmed, with a divider) but are never sent to the AI again.
+- **map.md**: one line per discussion: `- <id> | <title> | <one-line description> | updated <date>`.
+
+## Round algorithm
+1. User sends a message.
+2. If it @mentions members (e.g. `@critic @mentor`), only those respond, and they may not PASS. Otherwise all five may respond.
+3. Speaking order rotates each round (start index +1) so everyone sometimes gets to react to the others.
+4. Members are called one after another. Each sees the session so far, including earlier replies this round.
+5. A reply that is exactly `PASS` is not shown as a message; show one dim line per round, e.g. `passed: Critic, Mentor`.
+6. At most one reply per member per round. Then it's the user's turn.
+
+## Context for each member call (order matters for prompt caching: keep this prefix stable)
+- system message = `council_rules.md` + `personas/<member>.md` + `about_me.md` + `map.md` + current `discussion.md`
+- user message = current session transcript as lines `[User]: ...`, `[Architect]: ...`, then a final line
+  `Your turn, <Member>. Reply or PASS.`
+- Never put timestamps or other changing values in the system message.
+
+## Requests for past discussions
+If a reply contains `[REQUEST_DISCUSSION: <id>]`, remove the tag from the displayed text and ask the user:
+`Mentor wants to read "<id>". Allow? (y/n)`. If yes, add that discussion's `discussion.md` to the session
+as a `[Shared file: <id>]` block (it stays for the rest of the session) and call that member once more.
+If no, add a short note `[User declined access to <id>]` to the transcript.
+
+## Polls (blind)
+Command: `/poll Question? | option A | option B | option C`
+- Each member is called separately with the session context + the poll. Nobody sees others' votes.
+- Members must reply with JSON only: `{"vote": "<option>", "reason": "<one line>"}`. Strip code fences, parse
+  robustly, retry once on invalid output, then mark the vote invalid.
+- The user also votes before the reveal.
+- Reveal all votes together in a results panel: tally bars + each reason.
+- Append the poll and result to the session transcript (so members and scribe know about it).
+
+## Commands
+`/new <title>`, `/open` (pick from map.md), `/poll ...`, `/end` (run scribe now), `/tokens`, `/help`, `@name`.
+
+## Scribe
+- Prompt in `scribe.md`. Input: old `discussion.md` + current session transcript. Output: the new `discussion.md`,
+  followed by a final line `MAP: <one-line description>` which the app uses to update map.md (and strips from the file).
+- Runs when the session passes the token limit, on `/end`, and on quitting.
+- Before overwriting, copy the old `discussion.md` into `history/<timestamp>.md`.
+
+## UI
+- Chat area: each message labeled with the member's name in their color.
+- Side panel: members, current discussion, session token count (and cost estimate if prices are set in config).
+- Poll results in their own panel or modal.
+- API errors never crash the app: show an error line and allow retry.
+
+## Build phases (one at a time; stop after each, explain, ask the user to test and commit)
+1. `config.toml` loading + velona client + minimal Textual chat with ONE member (Architect).
+2. All five members: round loop, rotation, PASS handling, @mentions, colors.
+3. Discussions: `/new`, `/open`, log.jsonl, token counter, scribe + session switch, map.md.
+4. Past-discussion requests with y/n.
+5. Blind polls.
+6. Polish: cost display, history backups, error handling.
+
+Later, not now: guest members via `/invite` (Reader, Future You, Rival, Scholar, Jester).
+
+## Code Map
+Agents: create and keep this section updated. List each file, its purpose and key functions.
+Read this first and open only the files you need.
+
+(empty until phase 1)

@@ -1,0 +1,18 @@
+# Copy to config.toml. The API key comes from the VELONA_API_KEY environment variable.
+base_url = "https://YOUR-VELONA-BASE-URL/v1"
+member_model = "deepseek-v4"     # use the exact model id velona gives you
+scribe_model = "deepseek-v4"
+max_reply_tokens = 400
+session_token_limit = 12000
+
+# Optional, for the cost display (rupees per 1M tokens)
+price_input_per_m = 0
+price_output_per_m = 0
+
+[colors]
+user = "white"
+architect = "cyan"
+dreamer = "magenta"
+critic = "red"
+pragmatist = "green"
+mentor = "yellow"
