@@ -25,7 +25,7 @@ his life, ideas, projects and code (members discuss code, they do not write it).
 council/
 ├── AGENTS.md
 ├── running.md
-├── config.example.toml
+├── config.toml
 ├── about_me.md              # user-written facts every member reads
 ├── council_rules.md         # shared rules for all members
 ├── scribe.md                # scribe prompt
@@ -100,7 +100,18 @@ Command: `/poll Question? | option A | option B | option C`
 Later, not now: guest members via `/invite` (Reader, Future You, Rival, Scholar, Jester).
 
 ## Code Map
-Agents: create and keep this section updated. List each file, its purpose and key functions.
-Read this first and open only the files you need.
 
-(empty until phase 1)
+| File | Purpose | Key functions | Talks to |
+|---|---|---|---|
+| `src/__init__.py` | Makes `src/` a Python package | — | — |
+| `src/config.py` | Loads `config.toml` via `tomllib` | `load_config()` | `config.toml` |
+| `src/llm.py` | Reads env vars, creates OpenAI-compatible Velona client | `get_client()`, `call_llm()` | Velona API via `openai` SDK |
+| `src/chat.py` | Textual TUI — talk to the Architect | `CouncilChat` class: `compose()`, `on_mount()`, `on_input_submitted()`, `write_chat()`, `log_input` | `src/config.py`, `src/llm.py`, `council_rules.md`, `personas/architect.md`, `about_me.md` |
+| `config.toml` | App configuration (model, limits, colors) | — | `src/config.py` |
+| `config.example.toml` | Reference copy of config.toml | — | — |
+| `council_rules.md` | Shared rules prompt for all members | — | System prompt |
+| `personas/*.md` | Per-member personality prompts | — | System prompt |
+| `about_me.md` | User-written facts every member reads | — | System prompt |
+| `scribe.md` | Scribe prompt (not yet used) | — | — |
+| `running.md` | How to run and test | — | — |
+| `.gitignore` | Files excluded from git | — | — |
