@@ -20,7 +20,7 @@ cp about_me.example.md about_me.md
 # (already done if you have config.toml / about_me.md)
 ```
 
-## Run (Phase 3 — discussions, sessions, scribe)
+## Run (Phase 4 — discussions, sessions, scribe, past-discussion requests)
 
 ```bash
 python -m src.chat
@@ -54,6 +54,11 @@ The app refuses to start if `data_dir` points inside the repo. Relative paths in
 - **@mention**: type `@critic` or `@mentor @dreamer` to address only those members
   (they must reply — no PASS).
 - **PASS**: a member who replies exactly `PASS` is not shown; one dim line lists who passed.
+- **Past-discussion request**: a member may end a reply with `[REQUEST_DISCUSSION: <id>]`
+  (hidden from you). You get `Mentor wants to read "<id>". Allow? (y/n)`. Type `y` or `n`.
+  If yes, that discussion's memory is added to the session as a `[Shared file: <id>]` block
+  (it stays for the rest of the session) and the member speaks once more. If no, a short
+  `[User declined access to <id>]` note is kept instead.
 - **Side panel**: hidden by default so the chat reads like plain text. Use `/sidebar` to
   bring in (or hide) the panel showing members, the current discussion and the token count.
 - `Ctrl+Q` or `Ctrl+C` to quit — the scribe saves first if a discussion is open.
@@ -94,11 +99,11 @@ The app handles that quietly instead of showing a red error:
 If you see this often, raise `max_reply_tokens` (e.g. to 800). Real API failures still show
 a red `[Error calling ...]` line so you can spot genuine problems.
 
-## Current scope (Phase 3)
+## Current scope (Phase 4)
 
 Done: config loading, Velona client, all five members, rotation, PASS, @mentions,
 colors, `/new`, `/open`, `log.jsonl`, token counter, scribe + session switch, `map.md`,
-history backups, save-on-quit, toggleable side panel (`/sidebar`).
+history backups, save-on-quit, toggleable side panel (`/sidebar`), past-discussion
+requests (tag → y/n → shared file → member speaks again).
 
-Not yet: past-discussion requests (phase 4), blind polls (phase 5), cost display and
-extra error polish (phase 6).
+Not yet: blind polls (phase 5), cost display and extra error polish (phase 6).

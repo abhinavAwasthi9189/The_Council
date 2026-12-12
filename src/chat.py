@@ -1,13 +1,19 @@
 """
-Phase 3: discussions on disk, session token counting, and the scribe.
+Phase 4: discussions on disk, sessions, the scribe, and past-discussion requests.
 
-Builds on phase 2 (all five members, rotation, PASS, @mentions) and adds:
+Builds on phase 3 and adds:
 
 - `/new <title>`  start a discussion (folder, discussion.md, log.jsonl)
 - `/open`         pick a past discussion from a modal list
 - `/end`          run the scribe now and start a new session
 - `/tokens`       show the current session's token estimate
 - `/help`         list commands
+
+Past-discussion requests: a member may end a reply with
+`[REQUEST_DISCUSSION: <id>]`. We hide that tag, ask the user
+`<Member> wants to read "<id>". Allow? (y/n)`, and only if they agree add that
+discussion's memory to the session as a `[Shared file: <id>]` block, then call
+the member once more so they can use it. A `no` is recorded as a short note.
 
 Private data lives outside the repo (see src/store.py). When a session grows
 past `session_token_limit`, the scribe rewrites discussion.md, the old copy is
@@ -23,6 +29,7 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal
 from textual.screen import ModalScreen
+from textual.theme import Theme
 from textual.widgets import Header, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
@@ -31,8 +38,18 @@ from src.llm import get_client, call_llm, ReplyTruncatedError
 from src import store
 
 CSS = """
+Screen {
+    background: $background;
+}
+
 Input {
     dock: bottom;
+    border: tall $primary;
+    background: $surface;
+}
+
+Input:focus {
+    border: tall $accent;
 }
 
 Horizontal {
@@ -41,12 +58,15 @@ Horizontal {
 
 #chat-log {
     width: 1fr;
+    padding: 0 2;
+    background: $background;
 }
 
 #side-panel {
     width: 34;
     padding: 0 1;
     border-left: solid $panel;
+    background: $surface;
     color: $text-muted;
 }
 """
@@ -73,6 +93,30 @@ HELP_TEXT = (
     "  /sidebar       show or hide the side panel\n"
     "  /help          show this help\n"
     "  @name          address specific members (e.g. @critic @mentor)"
+)
+
+# A member asks to read a past discussion by ending their reply with this tag.
+REQUEST_RE = re.compile(r"\[REQUEST_DISCUSSION:\s*([^\]]+?)\s*\]")
+
+DEFAULT_PLACEHOLDER = "Message the council…  (/help for commands)"
+
+# OpenCode's built-in default ("opencode") dark theme, so the council looks like
+# the terminal you already work in. Note: a TUI cannot choose a font — the font
+# comes from your terminal emulator. This only sets colours.
+OPENCODE_THEME = Theme(
+    name="opencode",
+    dark=True,
+    primary="#fab283",    # peach
+    secondary="#5c9cf5",  # blue
+    accent="#9d7cd8",     # purple
+    foreground="#eeeeee",
+    background="#0a0a0a",
+    surface="#141414",
+    panel="#1e1e1e",
+    boost="#282828",
+    success="#7fd88f",
+    warning="#f5a742",
+    error="#e06c75",
 )
 
 
@@ -129,10 +173,14 @@ class CouncilChat(App):
         with Horizontal():
             yield RichLog(id="chat-log", wrap=True, highlight=True, markup=True, auto_scroll=True)
             yield Static(id="side-panel")
-        yield Input(id="user-input", placeholder="Message the council…  (/help for commands)")
+        yield Input(id="user-input", placeholder=DEFAULT_PLACEHOLDER)
 
     def on_mount(self) -> None:
         self.ready = False
+
+        # Match the OpenCode default theme's colours (see OPENCODE_THEME).
+        self.register_theme(OPENCODE_THEME)
+        self.theme = "opencode"
 
         # --- Discussion state ---
         self.discussion_id: str | None = None
@@ -146,6 +194,8 @@ class CouncilChat(App):
         self.round_start = 0
         self._warned_no_discussion = False
         self.side_panel_visible = False
+        self.shared_files: set[str] = set()  # past discussions shared this session
+        self._choice_future: asyncio.Future | None = None  # pending y/n answer
 
         try:
             self.config = load_config()
@@ -235,6 +285,13 @@ class CouncilChat(App):
         """Add an empty line between messages for visual separation."""
         self.chat_log.write(Text(""))
 
+    def write_sender(self, label: str, text: str, color: str) -> None:
+        """Write one chat line with a bold [label] followed by the message."""
+        line = Text()
+        line.append(f"[{label}]", style=f"bold {color}")
+        line.append(f": {text}", style=color)
+        self.chat_log.write(line)
+
     def _member_color(self, name: str) -> str:
         """Return the configured color for a member name, or 'white'."""
         for m in MEMBERS:
@@ -256,19 +313,17 @@ class CouncilChat(App):
         """Refresh the right-hand panel: members, discussion, token count."""
         title = self.discussion_title or "(none)"
         did = self.discussion_id or "—"
-        lines = [
-            "Members",
-            *[f"  {m['name']}" for m in MEMBERS],
-            "",
-            "Discussion",
-            f"  {title}",
-            f"  {did}",
-            "",
-            "Session",
-            f"  ~{self.session_tokens} tokens",
-            f"  limit {self.session_limit}",
-        ]
-        self.side_panel.update("\n".join(lines))
+        panel = Text()
+        for heading, rows in [
+            ("Members", [m["name"] for m in MEMBERS]),
+            ("Discussion", [title, did]),
+            ("Session", [f"~{self.session_tokens} tokens", f"limit {self.session_limit}"]),
+        ]:
+            panel.append(heading + "\n", style="bold")
+            for row in rows:
+                panel.append(f"  {row}\n")
+            panel.append("\n")
+        self.side_panel.update(panel)
 
     def _toggle_side_panel(self) -> None:
         """Show or hide the right-hand panel (members, discussion, tokens)."""
@@ -346,6 +401,7 @@ class CouncilChat(App):
     def _start_session(self, divider: bool = True) -> None:
         """Begin a fresh session: clear the transcript, draw a divider."""
         self.transcript_lines = []
+        self.shared_files = set()
         if divider:
             self.write_chat("─── new session ───", style="grey italic")
             self.write_spacer()
@@ -421,6 +477,91 @@ class CouncilChat(App):
             return None
 
         return reply.strip()
+
+    # ------------------------------------------------------------------
+    # Past-discussion requests
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _extract_requests(reply: str) -> tuple[str, list[str]]:
+        """Split a reply into (text with tags removed, unique requested ids).
+
+        Members ask to read a past discussion by ending a reply with
+        `[REQUEST_DISCUSSION: <id>]`. The tag is never shown to the user.
+        """
+        ids: list[str] = []
+        for match in REQUEST_RE.finditer(reply):
+            requested = match.group(1).strip()
+            if requested and requested not in ids:
+                ids.append(requested)
+        clean = REQUEST_RE.sub("", reply)
+        clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
+        return clean, ids
+
+    async def _ask_yes_no(self, prompt: str) -> bool:
+        """Show a question and wait for the user's next input line (y/n).
+
+        We create a Future and let `on_input_submitted` resolve it. Anything
+        that is not y/n makes us ask again instead of guessing.
+        """
+        self.write_chat(prompt, style="yellow")
+        self.write_spacer()
+        self.log_input.placeholder = "y or n, then Enter…"
+
+        loop = asyncio.get_running_loop()
+        while True:
+            self._choice_future = loop.create_future()
+            self._set_input_enabled(True)
+            answer = (await self._choice_future).strip().lower()
+            if answer in ("y", "yes"):
+                result = True
+                break
+            if answer in ("n", "no"):
+                result = False
+                break
+            self.write_chat("Please answer y or n.", style="yellow")
+            self.write_spacer()
+
+        self.log_input.placeholder = DEFAULT_PLACEHOLDER
+        self._set_input_enabled(False)
+        return result
+
+    async def _handle_requests(self, member: dict, ids: list[str]) -> None:
+        """Ask about each requested discussion; share the ones the user allows."""
+        known = {e["id"] for e in store.read_map(self.data_dir)}
+        approved: list[str] = []
+
+        for discussion_id in ids:
+            if discussion_id not in known:
+                self.write_chat(f'No discussion with id "{discussion_id}" — skipping.', style="dim")
+                continue
+            if discussion_id in self.shared_files:
+                self.write_chat(f'"{discussion_id}" is already shared this session.', style="dim")
+                continue
+
+            allowed = await self._ask_yes_no(
+                f'{member["name"]} wants to read "{discussion_id}". Allow? (y/n)'
+            )
+            if allowed:
+                content = store.load_discussion(self.data_dir, discussion_id)
+                self.transcript_lines.append(f"[Shared file: {discussion_id}]\n{content}")
+                self.shared_files.add(discussion_id)
+                approved.append(discussion_id)
+                self.write_chat(f'Shared "{discussion_id}" with {member["name"]}.', style="grey italic")
+                self.write_spacer()
+            else:
+                self.transcript_lines.append(f"[User declined access to {discussion_id}]")
+                self.write_chat(f'Declined "{discussion_id}".', style="grey italic")
+                self.write_spacer()
+
+        # Now that the shared file is in the transcript, let the member use it.
+        if approved:
+            reply = await self.call_member(member)
+            if reply:
+                self.write_sender(member["name"], reply, self._member_color(member["name"]))
+                self.write_spacer()
+                self.transcript_lines.append(f"[{member['name']}]: {reply}")
+                self._log("member", member["name"], reply)
 
     # ------------------------------------------------------------------
     # Scribe
@@ -548,6 +689,12 @@ class CouncilChat(App):
 
         self.log_input.value = ""
 
+        # --- A pending y/n question consumes this line as the answer ---
+        if self._choice_future is not None and not self._choice_future.done():
+            future, self._choice_future = self._choice_future, None
+            future.set_result(user_text)
+            return
+
         # --- Commands start with "/" and never reach the members ---
         if user_text.startswith("/"):
             await self.handle_command(user_text)
@@ -564,7 +711,7 @@ class CouncilChat(App):
 
         # --- Show user's message ---
         user_color = self._colors.get("user", "white")
-        self.write_chat(f"[You]: {user_text}", style=user_color)
+        self.write_sender("You", user_text, user_color)
         self.write_spacer()
         self.transcript_lines.append(f"[User]: {user_text}")
         self._log("user", "User", user_text)
@@ -591,17 +738,23 @@ class CouncilChat(App):
                 passes.append(member["name"])
                 continue
 
-            if not reply:
+            # Hide any [REQUEST_DISCUSSION: <id>] tags from what we show.
+            clean_reply, requests = self._extract_requests(reply)
+            if not clean_reply:
                 text = "(empty response)"
-                self.write_chat(f"[{member['name']}]: {text}", style="grey italic")
+                self.write_sender(member["name"], text, "grey italic")
                 self.write_spacer()
                 self.transcript_lines.append(f"[{member['name']}]: {text}")
                 self._log("member", member["name"], text)
             else:
-                self.write_chat(f"[{member['name']}]: {reply}", style=member_color)
+                self.write_sender(member["name"], clean_reply, member_color)
                 self.write_spacer()
-                self.transcript_lines.append(f"[{member['name']}]: {reply}")
-                self._log("member", member["name"], reply)
+                self.transcript_lines.append(f"[{member['name']}]: {clean_reply}")
+                self._log("member", member["name"], clean_reply)
+
+            # Offer any past discussions this member asked to read.
+            if requests:
+                await self._handle_requests(member, requests)
 
         # --- Show one dim line per round with who passed ---
         if passes:
