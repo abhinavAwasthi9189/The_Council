@@ -1,8 +1,9 @@
 """
-Phase 4: discussions on disk, sessions, the scribe, and past-discussion requests.
+Phase 5: blind polls on top of discussions, sessions and past-discussion requests.
 
-Builds on phase 3 and adds:
+Builds on phase 4 and adds:
 
+- `/poll ...`     run a blind poll (each member votes privately)
 - `/new <title>`  start a discussion (folder, discussion.md, log.jsonl)
 - `/open`         pick a past discussion from a modal list
 - `/end`          run the scribe now and start a new session
@@ -15,19 +16,25 @@ Past-discussion requests: a member may end a reply with
 discussion's memory to the session as a `[Shared file: <id>]` block, then call
 the member once more so they can use it. A `no` is recorded as a short note.
 
+Blind polls: `/poll Question? | option A | option B`. Each member is asked
+privately so nobody sees the others' votes; the user votes first. Votes are
+revealed together in a modal, then appended to the session so the scribe keeps
+them in the discussion memory.
+
 Private data lives outside the repo (see src/store.py). When a session grows
 past `session_token_limit`, the scribe rewrites discussion.md, the old copy is
 backed up to history/, and a fresh session starts from the new memory.
 """
 
 import asyncio
+import json
 import re
 from functools import partial
 from pathlib import Path
 
 from rich.text import Text
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal
+from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.theme import Theme
 from textual.widgets import Header, Input, OptionList, RichLog, Static
@@ -88,12 +95,16 @@ HELP_TEXT = (
     "Commands:\n"
     "  /new <title>   start a new discussion\n"
     "  /open          open a past discussion\n"
+    "  /poll ...      blind poll: /poll Question? | option A | option B\n"
     "  /end           save with the scribe and start a new session\n"
     "  /tokens        show this session's token estimate\n"
     "  /sidebar       show or hide the side panel\n"
     "  /help          show this help\n"
     "  @name          address specific members (e.g. @critic @mentor)"
 )
+
+# Poll options are separated by "|", e.g. "Which city? | Pune | Berlin | stay"
+POLL_USAGE = "Usage: /poll Question? | option A | option B | option C"
 
 # A member asks to read a past discussion by ending their reply with this tag.
 REQUEST_RE = re.compile(r"\[REQUEST_DISCUSSION:\s*([^\]]+?)\s*\]")
@@ -158,6 +169,86 @@ class DiscussionPicker(ModalScreen[str | None]):
         self.dismiss(event.option.id)
 
     def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class PollResults(ModalScreen[None]):
+    """Panel that reveals every vote at once: tally bars plus each reason."""
+
+    BINDINGS = [("escape", "close", "Close"), ("enter", "close", "Close")]
+
+    CSS = """
+    PollResults {
+        align: center middle;
+    }
+
+    #results-box {
+        width: 80%;
+        max-height: 80%;
+        height: auto;
+        border: solid $accent;
+        background: $surface;
+        padding: 1 2;
+    }
+
+    #results-log {
+        height: auto;
+        background: $surface;
+    }
+    """
+
+    def __init__(
+        self,
+        question: str,
+        options: list[str],
+        votes: list[tuple[str, str, str | None, str]],
+    ) -> None:
+        super().__init__()
+        self.question = question
+        self.options = options
+        # votes: list of (name, color, choice-or-None, reason)
+        self.votes = votes
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="results-box"):
+            yield RichLog(id="results-log", wrap=True, markup=False, auto_scroll=False)
+
+    def on_mount(self) -> None:
+        self.query_one("#results-log", RichLog).write(self._render_results())
+
+    def _tally(self) -> dict[str, int]:
+        counts = {o: 0 for o in self.options}
+        for _name, _color, choice, _reason in self.votes:
+            if choice in counts:
+                counts[choice] += 1
+        return counts
+
+    def _render_results(self) -> Text:
+        text = Text()
+        text.append("Poll: ", style="bold")
+        text.append(f"{self.question}\n\n")
+
+        counts = self._tally()
+        label_width = max(len(o) for o in self.options)
+        for option in self.options:
+            bar = "█" * counts[option]
+            text.append(f"  {option:<{label_width}}  {bar} {counts[option]}\n", style="cyan")
+
+        text.append("\n")
+        for name, color, choice, reason in self.votes:
+            text.append(f"{name}: ", style=f"bold {color}")
+            if choice is None:
+                text.append("(invalid vote)\n")
+            else:
+                text.append(choice)
+                if reason:
+                    text.append(f" — {reason}")
+                text.append("\n")
+
+        text.append("\nPress Esc to close.", style="dim")
+        return text
+
+    def action_close(self) -> None:
         self.dismiss(None)
 
 
@@ -498,33 +589,39 @@ class CouncilChat(App):
         clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
         return clean, ids
 
-    async def _ask_yes_no(self, prompt: str) -> bool:
-        """Show a question and wait for the user's next input line (y/n).
+    async def _next_user_line(self, prompt: str, placeholder: str) -> str:
+        """Show a prompt and return the next line the user types.
 
-        We create a Future and let `on_input_submitted` resolve it. Anything
-        that is not y/n makes us ask again instead of guessing.
+        We create a Future and let `on_input_submitted` resolve it, so we can
+        pause a command and wait for an answer (used by y/n and poll voting).
         """
         self.write_chat(prompt, style="yellow")
         self.write_spacer()
-        self.log_input.placeholder = "y or n, then Enter…"
+        self.log_input.placeholder = placeholder
 
         loop = asyncio.get_running_loop()
-        while True:
-            self._choice_future = loop.create_future()
-            self._set_input_enabled(True)
-            answer = (await self._choice_future).strip().lower()
-            if answer in ("y", "yes"):
-                result = True
-                break
-            if answer in ("n", "no"):
-                result = False
-                break
-            self.write_chat("Please answer y or n.", style="yellow")
-            self.write_spacer()
+        self._choice_future = loop.create_future()
+        self._set_input_enabled(True)
+        answer = await self._choice_future
 
         self.log_input.placeholder = DEFAULT_PLACEHOLDER
-        self._set_input_enabled(False)
-        return result
+        return answer.strip()
+
+    async def _ask_yes_no(self, prompt: str) -> bool:
+        """Show a question and wait for a y/n answer.
+
+        Anything that is not y/n makes us ask again instead of guessing.
+        """
+        while True:
+            answer = (await self._next_user_line(prompt, "y or n, then Enter…")).lower()
+            if answer in ("y", "yes"):
+                self._set_input_enabled(False)
+                return True
+            if answer in ("n", "no"):
+                self._set_input_enabled(False)
+                return False
+            self.write_chat("Please answer y or n.", style="yellow")
+            self.write_spacer()
 
     async def _handle_requests(self, member: dict, ids: list[str]) -> None:
         """Ask about each requested discussion; share the ones the user allows."""
@@ -562,6 +659,197 @@ class CouncilChat(App):
                 self.write_spacer()
                 self.transcript_lines.append(f"[{member['name']}]: {reply}")
                 self._log("member", member["name"], reply)
+
+    # ------------------------------------------------------------------
+    # Blind polls
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _parse_poll_args(raw: str) -> tuple[str, list[str]] | None:
+        """Split '/poll Question? | A | B' into (question, options).
+
+        Returns None if there is no question or fewer than two options.
+        """
+        parts = [p.strip() for p in raw.split("|")]
+        if not parts or not parts[0]:
+            return None
+        options = [p for p in parts[1:] if p]
+        if len(options) < 2:
+            return None
+        return parts[0], options
+
+    @staticmethod
+    def _match_option(text: str, options: list[str]) -> str | None:
+        """Map a free-form answer (number, letter, text) onto one option.
+
+        Returns the matching option, or None if it cannot be matched safely.
+        """
+        answer = text.strip().lower()
+        if not answer:
+            return None
+        if answer.isdigit():
+            index = int(answer) - 1
+            return options[index] if 0 <= index < len(options) else None
+        for option in options:
+            if option.lower() == answer:
+                return option
+        if len(answer) == 1 and answer.isalpha():
+            index = ord(answer) - ord("a")
+            return options[index] if 0 <= index < len(options) else None
+        hits = [o for o in options if answer in o.lower() or o.lower() in answer]
+        return hits[0] if len(hits) == 1 else None
+
+    @staticmethod
+    def _parse_poll_json(reply: str) -> dict | None:
+        """Pull a {'vote': ..., 'reason': ...} object out of a reply.
+
+        Tolerates code fences and stray text around the JSON. Returns None if
+        no usable object is found.
+        """
+        cleaned = reply.strip()
+        cleaned = re.sub(r"^```[a-zA-Z]*\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+
+        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+        if not match:
+            return None
+        try:
+            data = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(data, dict) or "vote" not in data:
+            return None
+        return data
+
+    async def _poll_member(self, member: dict, question: str, options: list[str]) -> dict | None:
+        """Ask one member to vote and return their parsed JSON (or None).
+
+        The poll instruction is built from the session transcript only, so a
+        member never sees anyone else's vote. Invalid output is retried once.
+        """
+        system = self.build_system_message(member)
+        instruction = (
+            "\n".join(self.transcript_lines)
+            + f"\n\n[Poll] {question}"
+            + "\nOptions: " + " | ".join(options)
+            + "\n\nReply with JSON only, no code fences, nothing else: "
+            '{"vote": "<one of the options>", "reason": "<one short line>"}'
+        )
+
+        def ask(user_content: str) -> str:
+            return asyncio.get_running_loop().run_in_executor(
+                None,
+                partial(call_llm, max_tokens=self.max_tokens),
+                self.client,
+                self.model,
+                [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user_content},
+                ],
+            )
+
+        for attempt in range(2):
+            try:
+                raw = await ask(instruction)
+            except Exception as exc:
+                if attempt == 0:
+                    continue  # retry once (e.g. a truncated reasoning reply)
+                self.write_chat(f"[Error polling {member['name']}]: {exc}", style="red")
+                return None
+
+            parsed = self._parse_poll_json(raw)
+            if parsed is not None:
+                return parsed
+
+            if attempt == 0:
+                instruction += "\n\n(Your last reply was not valid. Reply with the JSON object only.)"
+
+        return None
+
+    async def _ask_poll_vote(self, question: str, options: list[str]) -> str:
+        """Ask the user to vote before the reveal; repeat until it is valid."""
+        listing = "\n".join(f"  {i + 1}) {o}" for i, o in enumerate(options))
+        while True:
+            answer = await self._next_user_line(
+                f"Poll: {question}\n{listing}\nYour vote (number or text):",
+                "your vote…",
+            )
+            chosen = self._match_option(answer, options)
+            if chosen:
+                self._set_input_enabled(False)
+                return chosen
+            self.write_chat("Not one of the options — try again.", style="yellow")
+            self.write_spacer()
+
+    @staticmethod
+    def _format_poll_block(
+        question: str,
+        options: list[str],
+        votes: list[tuple[str, str, str | None, str]],
+    ) -> str:
+        """Compact poll + result block kept in the session (for scribe/members)."""
+        counts = {o: 0 for o in options}
+        lines = [f"[Poll] {question}", f"- options: {' | '.join(options)}"]
+
+        vote_bits: list[str] = []
+        for name, _color, choice, _reason in votes:
+            if choice is None:
+                vote_bits.append(f"{name}=invalid")
+            else:
+                counts[choice] += 1
+                vote_bits.append(f"{name}={choice}")
+        lines.append("- votes: " + ", ".join(vote_bits))
+        lines.append("- tally: " + ", ".join(f"{o} {counts[o]}" for o in options))
+        return "\n".join(lines)
+
+    async def run_poll(self, raw: str) -> None:
+        """Run a blind poll: user votes, each member votes privately, then reveal."""
+        parsed = self._parse_poll_args(raw)
+        if not parsed:
+            self.write_chat(POLL_USAGE, style="yellow")
+            return
+        question, options = parsed
+
+        self.write_chat(f"Poll: {question}", style="bold")
+        self.write_chat(
+            "  " + "  |  ".join(f"{i + 1}) {o}" for i, o in enumerate(options)),
+            style="grey",
+        )
+        self.write_spacer()
+
+        # 1. The user votes first. Their vote is not shown to the members.
+        user_vote = await self._ask_poll_vote(question, options)
+        self.write_sender("You", f"{user_vote} (vote)", self._colors.get("user", "white"))
+        self.write_spacer()
+
+        # 2. Ask each member privately, collecting votes without sharing them.
+        self.write_chat("Members are voting (blind)…", style="grey italic")
+        self.write_spacer()
+        member_votes: list[tuple[str, str, str | None, str]] = []
+        for member in MEMBERS:
+            data = await self._poll_member(member, question, options)
+            color = self._member_color(member["name"])
+            if data is None:
+                member_votes.append((member["name"], color, None, ""))
+            else:
+                choice = self._match_option(str(data.get("vote", "")), options)
+                reason = str(data.get("reason", "")).strip()
+                member_votes.append((member["name"], color, choice, reason))
+
+        user_row = ("You", self._colors.get("user", "white"), user_vote, "")
+        all_votes = [user_row] + member_votes
+
+        # 3. Reveal everyone's votes together.
+        self.push_screen(
+            PollResults(question, options, all_votes),
+            lambda _result: self._set_input_enabled(True),
+        )
+
+        # 4. Keep the poll + result in the session so members and the scribe know.
+        block = self._format_poll_block(question, options, all_votes)
+        self.transcript_lines.append(block)
+        self._log("system", "poll", block)
+        self._recount_tokens()
 
     # ------------------------------------------------------------------
     # Scribe
@@ -650,6 +938,11 @@ class CouncilChat(App):
                 self._new_discussion(argument)
         elif command == "/open":
             self._show_picker()
+        elif command == "/poll":
+            if not argument:
+                self.write_chat(POLL_USAGE, style="yellow")
+            else:
+                await self.run_poll(argument)
         elif command == "/end":
             await self.run_scribe()
         elif command == "/tokens":

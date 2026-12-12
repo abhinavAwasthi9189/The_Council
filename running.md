@@ -20,7 +20,7 @@ cp about_me.example.md about_me.md
 # (already done if you have config.toml / about_me.md)
 ```
 
-## Run (Phase 4 — discussions, sessions, scribe, past-discussion requests)
+## Run (Phase 5 — discussions, sessions, scribe, past-discussion requests, blind polls)
 
 ```bash
 python -m src.chat
@@ -59,6 +59,11 @@ The app refuses to start if `data_dir` points inside the repo. Relative paths in
   If yes, that discussion's memory is added to the session as a `[Shared file: <id>]` block
   (it stays for the rest of the session) and the member speaks once more. If no, a short
   `[User declined access to <id>]` note is kept instead.
+- **Poll**: `/poll Question? | option A | option B` runs a blind poll. You vote first
+  (type the number or the option text), then each member votes privately. Nobody sees the
+  others' votes. When all have voted, a panel appears with tally bars and each reason.
+  Press `Esc` to close it. The poll and its result are added to the session so the scribe
+  keeps them in the discussion memory.
 - **Side panel**: hidden by default so the chat reads like plain text. Use `/sidebar` to
   bring in (or hide) the panel showing members, the current discussion and the token count.
 - `Ctrl+Q` or `Ctrl+C` to quit — the scribe saves first if a discussion is open.
@@ -68,6 +73,7 @@ The app refuses to start if `data_dir` points inside the repo. Relative paths in
 |---|---|
 | `/new <title>` | Start a new discussion (creates its folder + `discussion.md`) |
 | `/open` | Pick a past discussion from a list (arrow keys, Enter, Esc to cancel) |
+| `/poll Q? \| A \| B \| C` | Blind poll: you and each member vote privately, then reveal |
 | `/end` | Run the scribe now and start a fresh session |
 | `/tokens` | Show this session's token estimate and the limit |
 | `/sidebar` | Show or hide the side panel (members, discussion, tokens) |
@@ -99,11 +105,13 @@ The app handles that quietly instead of showing a red error:
 If you see this often, raise `max_reply_tokens` (e.g. to 800). Real API failures still show
 a red `[Error calling ...]` line so you can spot genuine problems.
 
-## Current scope (Phase 4)
+## Current scope (Phase 5)
 
 Done: config loading, Velona client, all five members, rotation, PASS, @mentions,
 colors, `/new`, `/open`, `log.jsonl`, token counter, scribe + session switch, `map.md`,
 history backups, save-on-quit, toggleable side panel (`/sidebar`), past-discussion
-requests (tag → y/n → shared file → member speaks again).
+requests (tag → y/n → shared file → member speaks again), blind polls (`/poll`:
+user votes first, each member votes privately, results panel with tally bars + reasons,
+poll kept in the session for the scribe).
 
-Not yet: blind polls (phase 5), cost display and extra error polish (phase 6).
+Not yet: cost display and extra error polish (phase 6).
