@@ -20,7 +20,7 @@ cp about_me.example.md about_me.md
 # (already done if you have config.toml / about_me.md)
 ```
 
-## Run (Phase 5 — discussions, sessions, scribe, past-discussion requests, blind polls)
+## Run (Phase 6 — members, discussions, scribe, polls, cost, history)
 
 ```bash
 python -m src.chat
@@ -65,7 +65,11 @@ The app refuses to start if `data_dir` points inside the repo. Relative paths in
   Press `Esc` to close it. The poll and its result are added to the session so the scribe
   keeps them in the discussion memory.
 - **Side panel**: hidden by default so the chat reads like plain text. Use `/sidebar` to
-  bring in (or hide) the panel showing members, the current discussion and the token count.
+  bring in (or hide) the panel showing members, the current discussion, the token count
+  and (if prices are set) the session's estimated cost.
+- **History**: every scribe rewrite backs up the old `discussion.md` to `history/`.
+  `/history` lists those backups and lets you restore one — the current memory is saved
+  first, so a restore can itself be undone.
 - `Ctrl+Q` or `Ctrl+C` to quit — the scribe saves first if a discussion is open.
 
 ### Commands
@@ -75,8 +79,9 @@ The app refuses to start if `data_dir` points inside the repo. Relative paths in
 | `/open` | Pick a past discussion from a list (arrow keys, Enter, Esc to cancel) |
 | `/poll Q? \| A \| B \| C` | Blind poll: you and each member vote privately, then reveal |
 | `/end` | Run the scribe now and start a fresh session |
-| `/tokens` | Show this session's token estimate and the limit |
-| `/sidebar` | Show or hide the side panel (members, discussion, tokens) |
+| `/tokens` | Show this session's token estimate, billed tokens and cost |
+| `/history` | List earlier versions of the memory and restore one |
+| `/sidebar` | Show or hide the side panel (members, discussion, tokens, cost) |
 | `/help` | List the commands |
 
 ## Sessions and the scribe
@@ -90,6 +95,10 @@ The app refuses to start if `data_dir` points inside the repo. Relative paths in
   - the chat shows a `─── new session ───` divider; old messages stay visible but are
     no longer sent to the AI.
 - Chatting with no discussion open works, but nothing is saved (you get a warning).
+- The side panel and `/tokens` show the tokens the API billed this session (`in`/`out`) and,
+  if `price_input_per_m` / `price_output_per_m` are set in `config.toml`, the estimated cost in
+  rupees. These counters reset with each new session. If an endpoint does not report usage, the
+  app falls back to the rough ~chars/4 estimate.
 
 ## Reply length (avoiding cut-off replies)
 
@@ -103,15 +112,20 @@ The app handles that quietly instead of showing a red error:
   `(Mentor's reply ran too long and was skipped.)` and moves on — the round keeps going.
 
 If you see this often, raise `max_reply_tokens` (e.g. to 800). Real API failures still show
-a red `[Error calling ...]` line so you can spot genuine problems.
+a red `[Error calling ...]` line so you can spot genuine problems. That line is short and
+readable (e.g. `API key rejected — check COUNCIL_API_KEY`, `rate limited`, `could not reach
+the API`) rather than a raw exception, and temporary failures (network, rate limit, 5xx) are
+retried once automatically before the line appears.
 
-## Current scope (Phase 5)
+## Current scope (Phase 6)
 
 Done: config loading, Velona client, all five members, rotation, PASS, @mentions,
 colors, `/new`, `/open`, `log.jsonl`, token counter, scribe + session switch, `map.md`,
 history backups, save-on-quit, toggleable side panel (`/sidebar`), past-discussion
 requests (tag → y/n → shared file → member speaks again), blind polls (`/poll`:
 user votes first, each member votes privately, results panel with tally bars + reasons,
-poll kept in the session for the scribe).
+poll kept in the session for the scribe), cost display (real token usage; rupee cost when
+prices are set), `/history` (list and restore an earlier memory), and friendlier error
+handling (one automatic retry on transient failures, short messages).
 
-Not yet: cost display and extra error polish (phase 6).
+Not yet: guest members via `/invite` (Reader, Future You, Rival, Scholar, Jester).

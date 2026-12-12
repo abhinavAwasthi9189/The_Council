@@ -191,10 +191,34 @@ def save_discussion(data_dir: Path, discussion_id: str, text: str) -> None:
 
     if memory.exists():
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        (folder / "history").mkdir(parents=True, exist_ok=True)
-        (folder / "history" / f"{stamp}.md").write_text(memory.read_text())
+        history = folder / "history"
+        history.mkdir(parents=True, exist_ok=True)
+        backup = history / f"{stamp}.md"
+        # Two saves within the same second must not overwrite each other.
+        counter = 2
+        while backup.exists():
+            backup = history / f"{stamp}-{counter}.md"
+            counter += 1
+        backup.write_text(memory.read_text())
 
     memory.write_text(text.rstrip() + "\n")
+
+
+def list_history(data_dir: Path, discussion_id: str) -> list[Path]:
+    """Return this discussion's history backups, oldest first."""
+    folder = discussion_dir(data_dir, discussion_id) / "history"
+    if not folder.exists():
+        return []
+    return sorted(folder.glob("*.md"), key=lambda p: p.stat().st_mtime)
+
+
+def restore_history(data_dir: Path, discussion_id: str, backup: Path) -> None:
+    """Put a history backup back as discussion.md.
+
+    Goes through save_discussion, so the current version is backed up first —
+    restoring is itself reversible.
+    """
+    save_discussion(data_dir, discussion_id, backup.read_text())
 
 
 def append_log(data_dir: Path, discussion_id: str, entry: dict[str, Any]) -> None:

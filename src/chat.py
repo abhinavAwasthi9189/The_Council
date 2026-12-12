@@ -1,13 +1,18 @@
 """
-Phase 5: blind polls on top of discussions, sessions and past-discussion requests.
+Phase 6: polish — cost display, history restore, friendlier error handling.
 
-Builds on phase 4 and adds:
+Builds on phase 5 and adds:
+
+- cost display      real token usage per session; rupee cost if prices set
+- `/history`        list earlier versions of the memory and restore one
+- error polish      one automatic retry on transient API failures and short,
+                    friendly error lines instead of raw exceptions
 
 - `/poll ...`     run a blind poll (each member votes privately)
 - `/new <title>`  start a discussion (folder, discussion.md, log.jsonl)
 - `/open`         pick a past discussion from a modal list
 - `/end`          run the scribe now and start a new session
-- `/tokens`       show the current session's token estimate
+- `/tokens`       show the current session's token estimate and cost
 - `/help`         list commands
 
 Past-discussion requests: a member may end a reply with
@@ -41,7 +46,14 @@ from textual.widgets import Header, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
 from src.config import load_config
-from src.llm import get_client, call_llm, ReplyTruncatedError
+from src.llm import (
+    get_client,
+    call_llm,
+    ReplyTruncatedError,
+    LLMReply,
+    is_transient,
+    describe_error,
+)
 from src import store
 
 CSS = """
@@ -97,7 +109,8 @@ HELP_TEXT = (
     "  /open          open a past discussion\n"
     "  /poll ...      blind poll: /poll Question? | option A | option B\n"
     "  /end           save with the scribe and start a new session\n"
-    "  /tokens        show this session's token estimate\n"
+    "  /tokens        show this session's token estimate and cost\n"
+    "  /history       list earlier versions of the memory and restore one\n"
     "  /sidebar       show or hide the side panel\n"
     "  /help          show this help\n"
     "  @name          address specific members (e.g. @critic @mentor)"
@@ -281,6 +294,9 @@ class CouncilChat(App):
         # --- Session state (one context window inside a discussion) ---
         self.transcript_lines: list[str] = []  # only the current session
         self.session_tokens: int = 0
+        # Billed tokens reported by the API this session (for the cost display).
+        self.session_input_tokens: int = 0
+        self.session_output_tokens: int = 0
 
         self.round_start = 0
         self._warned_no_discussion = False
@@ -296,6 +312,9 @@ class CouncilChat(App):
             self.max_tokens = self.config.get("max_reply_tokens", 400)
             self.scribe_max_tokens = self.config.get("scribe_max_tokens", 1500)
             self.session_limit = self.config.get("session_token_limit", 12000)
+            # Optional prices (rupees per 1M tokens). 0 = no cost display.
+            self.price_input = self.config.get("price_input_per_m", 0)
+            self.price_output = self.config.get("price_output_per_m", 0)
             self._colors = self.config.get("colors", {})
 
             # --- Private data folder (outside the repo, checked by store) ---
@@ -401,14 +420,17 @@ class CouncilChat(App):
             self.log_input.focus()
 
     def _update_side_panel(self) -> None:
-        """Refresh the right-hand panel: members, discussion, token count."""
+        """Refresh the right-hand panel: members, discussion, tokens, cost."""
         title = self.discussion_title or "(none)"
         did = self.discussion_id or "—"
+        session_rows = [f"~{self.session_tokens} tokens", f"limit {self.session_limit}"]
+        if self.price_input or self.price_output:
+            session_rows.append(f"cost ₹{self._session_cost():.4f}")
         panel = Text()
         for heading, rows in [
             ("Members", [m["name"] for m in MEMBERS]),
             ("Discussion", [title, did]),
-            ("Session", [f"~{self.session_tokens} tokens", f"limit {self.session_limit}"]),
+            ("Session", session_rows),
         ]:
             panel.append(heading + "\n", style="bold")
             for row in rows:
@@ -486,6 +508,21 @@ class CouncilChat(App):
         self.session_tokens = store.estimate_tokens(combined)
         self._update_side_panel()
 
+    def _add_usage(self, reply: LLMReply) -> None:
+        """Add one API reply's billed tokens to this session's running total."""
+        self.session_input_tokens += reply.prompt_tokens
+        self.session_output_tokens += reply.completion_tokens
+
+    def _session_cost(self) -> float:
+        """Estimated cost in rupees for this session's billed tokens.
+
+        Config prices are rupees per 1M tokens, hence the divide by 1_000_000.
+        """
+        return (
+            self.session_input_tokens * self.price_input
+            + self.session_output_tokens * self.price_output
+        ) / 1_000_000
+
     def _reload_map(self) -> None:
         self.map_text = store.read_map_text(self.data_dir)
 
@@ -493,6 +530,8 @@ class CouncilChat(App):
         """Begin a fresh session: clear the transcript, draw a divider."""
         self.transcript_lines = []
         self.shared_files = set()
+        self.session_input_tokens = 0
+        self.session_output_tokens = 0
         if divider:
             self.write_chat("─── new session ───", style="grey italic")
             self.write_spacer()
@@ -525,6 +564,21 @@ class CouncilChat(App):
         n = len(MEMBERS)
         return [MEMBERS[(self.round_start + i) % n] for i in range(n)]
 
+    async def _ask_with_retry(self, call):
+        """Run one API call, retrying once if the failure looks temporary.
+
+        `call` is a zero-argument function returning an awaitable, so it can be
+        invoked again for the retry (network blip, 429, 5xx).
+        """
+        try:
+            return await call()
+        except Exception as exc:
+            if not is_transient(exc):
+                raise
+            self.write_chat("(API hiccup — retrying once…)", style="dim")
+            await asyncio.sleep(1.5)
+            return await call()
+
     async def call_member(self, member: dict) -> str | None:
         """Call one member and return their trimmed reply text.
 
@@ -538,7 +592,7 @@ class CouncilChat(App):
             {"role": "user", "content": user},
         ]
 
-        def ask(msgs: list[dict]) -> str:
+        def ask(msgs: list[dict]):
             return asyncio.get_running_loop().run_in_executor(
                 None,
                 partial(call_llm, max_tokens=self.max_tokens),
@@ -548,15 +602,15 @@ class CouncilChat(App):
             )
 
         try:
-            reply = await ask(messages)
+            reply = await self._ask_with_retry(lambda: ask(messages))
         except ReplyTruncatedError:
             # The reply was cut off before any text. Ask once more, briefly.
             brief = user + "\n\n(Reply in 2 short sentences. Be brief.)"
             try:
-                reply = await ask([
+                reply = await self._ask_with_retry(lambda: ask([
                     {"role": "system", "content": system},
                     {"role": "user", "content": brief},
-                ])
+                ]))
             except Exception:
                 self.write_chat(
                     f"({member['name']}'s reply ran too long and was skipped.)",
@@ -564,10 +618,13 @@ class CouncilChat(App):
                 )
                 return None
         except Exception as exc:
-            self.write_chat(f"[Error calling {member['name']}]: {exc}", style="red")
+            self.write_chat(
+                f"[Error calling {member['name']}]: {describe_error(exc)}", style="red"
+            )
             return None
 
-        return reply.strip()
+        self._add_usage(reply)
+        return reply.text.strip()
 
     # ------------------------------------------------------------------
     # Past-discussion requests
@@ -736,7 +793,7 @@ class CouncilChat(App):
             '{"vote": "<one of the options>", "reason": "<one short line>"}'
         )
 
-        def ask(user_content: str) -> str:
+        def ask(user_content: str):
             return asyncio.get_running_loop().run_in_executor(
                 None,
                 partial(call_llm, max_tokens=self.max_tokens),
@@ -750,14 +807,17 @@ class CouncilChat(App):
 
         for attempt in range(2):
             try:
-                raw = await ask(instruction)
+                reply = await self._ask_with_retry(lambda: ask(instruction))
             except Exception as exc:
                 if attempt == 0:
                     continue  # retry once (e.g. a truncated reasoning reply)
-                self.write_chat(f"[Error polling {member['name']}]: {exc}", style="red")
+                self.write_chat(
+                    f"[Error polling {member['name']}]: {describe_error(exc)}", style="red"
+                )
                 return None
 
-            parsed = self._parse_poll_json(raw)
+            self._add_usage(reply)
+            parsed = self._parse_poll_json(reply.text)
             if parsed is not None:
                 return parsed
 
@@ -897,19 +957,22 @@ class CouncilChat(App):
         ]
 
         try:
-            output = await asyncio.get_running_loop().run_in_executor(
-                None,
-                partial(call_llm, max_tokens=self.scribe_max_tokens),
-                self.client,
-                self.scribe_model,
-                messages,
+            reply = await self._ask_with_retry(
+                lambda: asyncio.get_running_loop().run_in_executor(
+                    None,
+                    partial(call_llm, max_tokens=self.scribe_max_tokens),
+                    self.client,
+                    self.scribe_model,
+                    messages,
+                )
             )
         except Exception as exc:
-            self.write_chat(f"[Scribe error]: {exc}", style="red")
+            self.write_chat(f"[Scribe error]: {describe_error(exc)}", style="red")
             self._set_input_enabled(True)
             return
 
-        body, description = self._parse_scribe_output(output)
+        self._add_usage(reply)
+        body, description = self._parse_scribe_output(reply.text)
         store.save_discussion(self.data_dir, self.discussion_id, body)
         store.write_map_entry(self.data_dir, self.discussion_id, self.discussion_title, description)
         self._log("system", "scribe", "discussion.md updated")
@@ -946,16 +1009,70 @@ class CouncilChat(App):
         elif command == "/end":
             await self.run_scribe()
         elif command == "/tokens":
-            self.write_chat(
-                f"~{self.session_tokens} tokens in this session "
-                f"(memory + messages), limit {self.session_limit}.",
-                style="grey",
-            )
+            lines = [
+                f"~{self.session_tokens} tokens of context (memory + messages), "
+                f"limit {self.session_limit}.",
+                f"billed this session: {self.session_input_tokens} in / "
+                f"{self.session_output_tokens} out.",
+            ]
+            if self.price_input or self.price_output:
+                lines.append(f"estimated cost: ₹{self._session_cost():.4f}")
+            self.write_chat("\n".join(lines), style="grey")
+        elif command == "/history":
+            await self._show_history()
         elif command == "/sidebar":
             self._toggle_side_panel()
         else:
             self.write_chat(f"Unknown command: {command}  (try /help)", style="yellow")
         self.write_spacer()
+
+    async def _show_history(self) -> None:
+        """List earlier versions of the memory and offer to restore one.
+
+        Every scribe rewrite backs up the old discussion.md to history/. This
+        lets the user put one of those back. The current version is backed up
+        too, so a restore can itself be undone.
+        """
+        if not self.discussion_id:
+            self.write_chat("No discussion open — nothing to show.", style="yellow")
+            return
+
+        backups = store.list_history(self.data_dir, self.discussion_id)
+        if not backups:
+            self.write_chat("No earlier versions saved yet.", style="grey")
+            return
+
+        self.write_chat(f"Earlier versions of discussion.md ({len(backups)}):", style="grey")
+        for i, path in enumerate(backups, start=1):
+            self.write_chat(f"  {i}) {path.name}", style="grey")
+
+        answer = await self._next_user_line(
+            "Restore which one? (number, or Enter to cancel)",
+            "number or Enter…",
+        )
+        self._set_input_enabled(False)
+        try:
+            if not answer:
+                self.write_chat("Cancelled.", style="grey italic")
+                return
+            if not answer.isdigit() or not (1 <= int(answer) <= len(backups)):
+                self.write_chat("Not a valid number — cancelled.", style="yellow")
+                return
+
+            chosen = backups[int(answer) - 1]
+            allowed = await self._ask_yes_no(
+                f'Restore "{chosen.name}"? The current memory is saved first. (y/n)'
+            )
+            if not allowed:
+                self.write_chat("Cancelled.", style="grey italic")
+                return
+
+            store.restore_history(self.data_dir, self.discussion_id, chosen)
+            self.discussion_text = store.load_discussion(self.data_dir, self.discussion_id)
+            self._recount_tokens()
+            self.write_chat(f'Restored "{chosen.name}" into discussion.md.', style="grey italic")
+        finally:
+            self._set_input_enabled(True)
 
     def _show_picker(self) -> None:
         """List past discussions in a modal; activate the chosen one."""
